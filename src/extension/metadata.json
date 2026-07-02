@@ -1,0 +1,9 @@
+{
+  "uuid": "torall@seb",
+  "name": "Tor All Traffic",
+  "description": "Route tout le trafic réseau via Tor en un clic. L'icône de la barre change de couleur selon l'état : gris (inactif), jaune (démarrage), vert (actif), rouge (erreur / fail-closed).",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "version": 1,
+  "settings-schema": "",
+  "url": ""
+}

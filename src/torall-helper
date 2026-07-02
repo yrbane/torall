@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# torall-helper — pose/retire le routage transparent de tout le trafic via Tor.
+# Appelé en root via pkexec depuis l'extension GNOME. Interface stricte : start|stop|status.
+set -euo pipefail
+
+# --- Configuration (surchargée en test via variables d'environnement) ---
+TOR_BIN="${TORALL_TOR_BIN:-tor}"
+NFT_BIN="${TORALL_NFT_BIN:-nft}"
+DATA_DIR="${TORALL_DATA_DIR:-/var/lib/torall}"
+RUN_DIR="${TORALL_RUN_DIR:-/run/torall}"
+TORRC="${TORALL_TORRC:-$DATA_DIR/torrc}"
+PIDFILE="${TORALL_PIDFILE:-$RUN_DIR/tor.pid}"
+TRANS_PORT="${TORALL_TRANS_PORT:-9040}"
+DNS_PORT="${TORALL_DNS_PORT:-5353}"
+TOR_UID="${TORALL_TOR_UID:-tor}"          # utilisateur sous lequel tourne le Tor dédié
+BOOTSTRAP_TIMEOUT="${TORALL_BOOTSTRAP_TIMEOUT:-60}"
+NFT_TABLE="inet torall"
+
+log() { echo "torall-helper: $*" >&2; }
+
+# --- Génération du torrc dédié ---
+write_torrc() {
+    mkdir -p "$DATA_DIR" "$RUN_DIR"
+    cat > "$TORRC" <<EOF
+# torrc généré par torall-helper — ne pas éditer à la main
+DataDirectory $DATA_DIR/tor
+PidFile $PIDFILE
+Log notice file $DATA_DIR/tor.log
+VirtualAddrNetworkIPv4 10.192.0.0/10
+AutomapHostsOnResolve 1
+TransPort 127.0.0.1:$TRANS_PORT
+DNSPort 127.0.0.1:$DNS_PORT
+EOF
+}
+
+# --- Règles nftables : redirige tout le TCP sortant + DNS vers Tor ---
+# Exclut loopback, réseaux privés/LAN et l'uid de Tor (évite la boucle).
+apply_nft() {
+    local uid
+    uid="$(id -u "$TOR_UID")"
+    "$NFT_BIN" -f - <<EOF
+table $NFT_TABLE {
+    chain output {
+        type nat hook output priority -100; policy accept;
+        meta skuid $uid return
+        oifname "lo" return
+        ip daddr 127.0.0.0/8 return
+        ip daddr 10.0.0.0/8 return
+        ip daddr 172.16.0.0/12 return
+        ip daddr 192.168.0.0/16 return
+        ip daddr 169.254.0.0/16 return
+        udp dport 53 redirect to :$DNS_PORT
+        tcp flags & (fin|syn|rst|ack) == syn redirect to :$TRANS_PORT
+    }
+}
+EOF
+    # Fail-closed : bloque l'IPv6 sortant pour éviter les fuites hors Tor.
+    "$NFT_BIN" add table inet torall6 2>/dev/null || true
+    "$NFT_BIN" -f - <<EOF
+table inet torall6 {
+    chain output {
+        type filter hook output priority 0; policy accept;
+        meta skuid $(id -u "$TOR_UID") return
+        oifname "lo" return
+        ip6 daddr ::1/128 return
+        ip6 daddr fe80::/10 return
+        meta nfproto ipv6 reject
+    }
+}
+EOF
+}
+
+remove_nft() {
+    "$NFT_BIN" delete table $NFT_TABLE 2>/dev/null || true
+    "$NFT_BIN" delete table inet torall6 2>/dev/null || true
+}
+
+nft_present() {
+    "$NFT_BIN" list table $NFT_TABLE >/dev/null 2>&1
+}
+
+tor_alive() {
+    [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+}
+
+wait_bootstrap() {
+    local logf="$DATA_DIR/tor.log" waited=0
+    while (( waited < BOOTSTRAP_TIMEOUT )); do
+        sleep 1
+        (( waited++ )) || true
+        if grep -q "Bootstrapped 100%" "$logf" 2>/dev/null; then
+            return 0
+        fi
+        # Ne considère la mort de Tor comme fatale qu'après le délai de grâce
+        # initial, le temps que le processus enfant écrive son pidfile.
+        if (( waited >= 2 )) && ! tor_alive; then
+            return 1
+        fi
+    done
+    return 1
+}
+
+# Lance le Tor dédié. En production (root), on abaisse les privilèges vers TOR_UID
+# via runuser. Sinon (uid cible == uid courant, ou non-root), on lance directement.
+launch_tor() {
+    if [[ "$(id -u)" -eq 0 && "$(id -un)" != "$TOR_UID" ]]; then
+        chown -R "$TOR_UID":"$TOR_UID" "$DATA_DIR" "$RUN_DIR" 2>/dev/null || true
+        runuser -u "$TOR_UID" -- "$TOR_BIN" -f "$TORRC" &
+    else
+        "$TOR_BIN" -f "$TORRC" &
+    fi
+}
+
+cmd_start() {
+    if nft_present && tor_alive; then
+        log "déjà actif (idempotent)"
+        return 0
+    fi
+    write_torrc
+    if ! tor_alive; then
+        launch_tor
+    fi
+    if ! wait_bootstrap; then
+        log "échec bootstrap Tor — restauration (fail-closed)"
+        remove_nft
+        stop_tor
+        return 3
+    fi
+    apply_nft
+    log "actif : tout le trafic est routé via Tor"
+    return 0
+}
+
+stop_tor() {
+    if [[ -f "$PIDFILE" ]]; then
+        kill "$(cat "$PIDFILE")" 2>/dev/null || true
+        rm -f "$PIDFILE"
+    fi
+}
+
+cmd_stop() {
+    remove_nft          # d'abord retirer les règles, puis couper Tor
+    stop_tor
+    log "inactif : trafic direct restauré"
+    return 0
+}
+
+# 0 = actif et sain, 2 = inactif, 3 = erreur (règles posées mais Tor mort)
+cmd_status() {
+    if nft_present; then
+        if tor_alive; then echo "on"; return 0; else echo "error"; return 3; fi
+    fi
+    echo "off"; return 2
+}
+
+main() {
+    local action="${1:-}"
+    case "$action" in
+        start)  cmd_start ;;
+        stop)   cmd_stop ;;
+        status) cmd_status ;;
+        *) log "usage: torall-helper start|stop|status"; return 64 ;;
+    esac
+}
+
+main "$@"

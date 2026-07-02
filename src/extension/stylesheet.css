@@ -1,0 +1,32 @@
+/* Couleurs de l'icône torall selon l'état. */
+
+.torall-icon {
+    transition-duration: 300ms;
+}
+
+/* Inactif — gris neutre */
+.torall-off {
+    color: #9a9996;
+}
+
+/* Actif — vert */
+.torall-on {
+    color: #2ec27e;
+}
+
+/* Erreur / fail-closed — rouge */
+.torall-error {
+    color: #e01b24;
+}
+
+/* Démarrage — jaune, pulsant */
+.torall-starting {
+    color: #f5c211;
+    animation: torall-pulse 1s ease-in-out infinite;
+}
+
+@keyframes torall-pulse {
+    0%   { opacity: 1.0; }
+    50%  { opacity: 0.3; }
+    100% { opacity: 1.0; }
+}
