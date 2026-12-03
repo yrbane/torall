@@ -444,6 +444,90 @@ async function checkConnection() {
     $('btn-check').disabled = false;
 }
 
+// --- vitesse du chemin ---
+
+const ms = value => `${value.toLocaleString('fr-FR')} ms`;
+
+function speedMessage(speed) {
+    const {trials, outcome} = speed;
+    const first = trials[0]?.ms;
+    const last = trials.at(-1)?.ms;
+    if (speed.running) {
+        if (speed.mode === 'test') return ['Mesure en cours…'];
+        return [`Recherche en cours : ${trials.length} chemin${trials.length > 1 ? 's' : ''} mesuré${trials.length > 1 ? 's' : ''}, ${speed.limit + 1} au plus.`];
+    }
+    if (outcome === 'measured') return [`Votre chemin répond en ${ms(last)}.`];
+    if (outcome === 'faster') return [`Chemin plus rapide trouvé : ${ms(last)}, contre ${ms(first)} au départ.`, 'good'];
+    if (outcome === 'not_faster')
+        return [`Pas de chemin plus rapide en ${trials.length - 1} essais : le chemin actuel répond en ${ms(last)}, contre ${ms(first)} au départ. Relancez la recherche pour retenter.`];
+    if (outcome === 'stopped') return [`Recherche arrêtée. Le chemin actuel répond en ${ms(last)}.`];
+    if (outcome === 'failed') return [speed.error ?? 'La mesure a échoué.', 'error'];
+    return [''];
+}
+
+let speedWasRunning = false;
+function drawSpeed(ready) {
+    const speed = state.speed ?? {running: false, trials: []};
+    const isolated = saved.isolate_destinations;
+    $('btn-speed-test').disabled = !ready || speed.running;
+    $('btn-speed-search').disabled = !ready || speed.running || isolated;
+    $('btn-speed-stop').hidden = !(speed.running && speed.mode === 'search');
+
+    let [message, kind] = speedMessage(speed);
+    if (!message && !ready) message = 'Activez le routage pour mesurer un chemin.';
+    else if (!message && isolated)
+        message = 'Recherche indisponible avec « Une adresse IP par destination » : chaque site a alors son propre chemin.';
+    $('speed-status').textContent = message;
+    $('speed-status').dataset.kind = kind ?? '';
+
+    const slowest = Math.max(1, ...speed.trials.map(trial => trial.ms));
+    const items = speed.trials.map((trial, index) => {
+        const current = index === speed.trials.length - 1;
+        const route = trial.path.length
+            ? trial.path.map(hop => `${flag(hop.cc)} ${countryName(hop.cc)}`).join('  ›  ')
+            : 'Relais inconnus';
+        const bar = h('div', {class: 'trial-bar'});
+        bar.style.width = `${trial.ms / slowest * 100}%`;
+        return h('li', {class: current ? 'current' : ''},
+            h('div', {class: 'trial-name'}, (index ? `Essai ${index}` : speed.mode === 'search' ? 'Départ' : 'Mesure')
+                + (current && speed.mode === 'search' ? ' — chemin actuel' : '')),
+            h('div', {class: 'trial-ms'}, ms(trial.ms)),
+            h('div', {class: 'trial-route'}, `${route}${trial.ip ? ` — sortie ${trial.ip}` : ''}`),
+            bar);
+    });
+    $('speed-trials').replaceChildren(...(items.length ? items
+        : [h('li', {class: 'empty'}, 'Aucune mesure pour l\'instant.')]));
+
+    // La recherche vient de finir : la carte montre le chemin retenu.
+    if (speedWasRunning && !speed.running && speed.trials.length) {
+        selectedCircuit = speed.trials.at(-1).circuit;
+        speedWasRunning = false;
+        render();
+        return;
+    }
+    speedWasRunning = speed.running;
+}
+
+async function startSpeed(mode) {
+    try {
+        const {status, data} = await api('POST', '/api/speed', {mode});
+        if (status !== 202) { toast(data.error ?? 'La mesure n\'a pas pu démarrer.', 'error'); return; }
+        state.speed = {running: true, mode, trials: [], limit: state.speed?.limit ?? 6};
+        render();
+    } catch (error) {
+        toast(error.message, 'error');
+    }
+}
+
+async function stopSpeed() {
+    try {
+        await api('POST', '/api/speed/stop');
+        toast('La recherche s\'arrête après la mesure en cours.');
+    } catch (error) {
+        toast(error.message, 'error');
+    }
+}
+
 // --- boucle ---
 
 function render() {
@@ -468,6 +552,7 @@ function render() {
     drawItinerary(current);
     drawCircuits(circuits, current);
     drawTraffic();
+    drawSpeed(ready);
     $('versions').textContent = [
         state.ui_version ? `torall ${state.ui_version}` : null,
         state.tor_version ? `Tor ${state.tor_version}` : null,
@@ -532,6 +617,9 @@ async function start() {
     $('btn-check').addEventListener('click', checkConnection);
     $('btn-apply').addEventListener('click', applySettings);
     $('btn-reset').addEventListener('click', () => { draft = clone(saved); refreshAll(); });
+    $('btn-speed-test').addEventListener('click', () => startSpeed('test'));
+    $('btn-speed-search').addEventListener('click', () => startSpeed('search'));
+    $('btn-speed-stop').addEventListener('click', stopSpeed);
     $('btn-zoom').addEventListener('click', () => { wholeWorld = !wholeWorld; render(); });
     render();
     refreshAll();

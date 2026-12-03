@@ -33,6 +33,20 @@
         <p class="map-hint muted">Cliquez un pays pour l'ajouter aux pays de sortie ou l'en retirer.</p>
       </div>
       <ol id="itinerary" class="itinerary" aria-label="Étapes du circuit"></ol>
+      <section class="speed" aria-labelledby="speed-title">
+        <div class="speed-intro">
+          <h3 id="speed-title">Vitesse du chemin</h3>
+          <p>Le temps que met un site à répondre à travers vos trois relais. Un chemin lent se change : Tor en tire un autre au hasard, et la recherche garde le premier qui répond bien.</p>
+          <div class="actions">
+            <button id="btn-speed-test" type="button" disabled>Tester la vitesse</button>
+            <button id="btn-speed-search" type="button" class="primary" disabled>Chercher un chemin plus rapide</button>
+            <button id="btn-speed-stop" type="button" hidden>Arrêter la recherche</button>
+          </div>
+          <p id="speed-status" class="speed-status" role="status"></p>
+          <p class="muted small">La recherche essaie jusqu'à six chemins, à dix secondes d'intervalle : Tor n'accepte pas de changer d'identité plus vite. Vos connexions ouvertes ne sont pas coupées, mais les sites verront votre adresse IP changer à chaque essai. Le chemin trouvé sert jusqu'au prochain renouvellement des circuits.</p>
+        </div>
+        <ol id="speed-trials" class="trials" aria-label="Chemins mesurés"></ol>
+      </section>
     </section>
 
     <div class="columns">

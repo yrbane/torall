@@ -56,6 +56,8 @@ expliqué : ce qu'il fait, ce qu'il coûte, et l'option Tor qu'il pilote.
 - **Changer d'adresse IP** en un clic (nouvelle identité Tor), et **vérifier** comment
   Internet vous voit.
 - **Débit** en direct, reçu et envoyé.
+- **Vitesse du chemin** : tester le temps de réponse du circuit en cours, ou
+  chercher un chemin plus rapide (voir ci-dessous).
 
 | Réglage | Effet | Option pilotée |
 |---------|-------|----------------|
@@ -77,6 +79,28 @@ s'appliquent à l'activation.
 
 **Le nombre de relais ne se règle pas** : Tor fixe la longueur des circuits à trois
 et n'offre aucune option pour la changer. La page explique pourquoi.
+
+### Chercher un chemin plus rapide
+
+![Bloc « Vitesse du chemin » : quatre chemins mesurés, le plus rapide retenu](docs/screenshots/speed.png)
+
+Tor tire ses relais au hasard, et tous les chemins ne se valent pas. La page
+mesure le temps que met un site à répondre à travers le circuit en cours, puis,
+sur demande, en cherche un meilleur : nouvelle identité, nouvelle mesure, jusqu'à
+six fois. Elle garde aussitôt un chemin nettement plus rapide que celui de départ,
+et se contente après trois essais d'un chemin proche du meilleur vu.
+
+À savoir :
+
+- Tor n'accepte qu'un changement d'identité toutes les dix secondes : une
+  recherche complète prend environ une minute.
+- Les connexions ouvertes ne sont pas coupées, mais les sites voient l'adresse IP
+  changer à chaque essai.
+- Tor ne permet pas de revenir à un circuit quitté : si aucun essai ne fait mieux,
+  la recherche finit sur le dernier chemin tiré, et le dit.
+- Le chemin trouvé sert jusqu'au prochain renouvellement des circuits (dix
+  minutes par défaut).
+- La mesure contacte `check.torproject.org`, deux fois par chemin.
 
 ### Sécurité de la page
 
@@ -131,8 +155,8 @@ make dist    # dist/torall@seb.shell-extension.zip
   fuite y émet du trafic et vérifie où il aboutit. Le pare-feu de la machine n'est
   jamais touché.
 - `tests/logic.test.mjs` : logique pure de l'extension.
-- `tests/ui/` : schéma des réglages, protocole du port de contrôle et API HTTP de
-  la page, face à un faux Tor ; vérifie aussi que le helper accepte tout ce que la
+- `tests/ui/` : schéma des réglages, protocole du port de contrôle, mesure de
+  vitesse et API HTTP de la page, face à un faux Tor ; vérifie aussi que le helper accepte tout ce que la
   page sait écrire.
 - `tests/e2e.sh` : charge l'extension dans un GNOME Shell headless (HOME et bus
   D-Bus jetables, `pkexec` simulé) et déroule OFF → démarrage → ON → panne →

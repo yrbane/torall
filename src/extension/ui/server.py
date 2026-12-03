@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import control  # noqa: E402
 import settings  # noqa: E402
+import speed  # noqa: E402
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {
@@ -56,21 +57,25 @@ class App:
         self._exit_counts_at = 0.0
         self._exit_counts_busy = False
         self._lock = threading.Lock()
+        self.speed = speed.SpeedTest(
+            tor, lambda: speed.measure(lambda: speed.probe(tor)), self.path_of)
 
     # --- lecture ---
 
     def state(self):
         saved = settings.load(self.settings_path)
+        common = {"settings": saved, "ui_version": self.version,
+                  "speed": self.speed.snapshot()}
         try:
             info = self.tor.getinfo(
                 ["version", "status/bootstrap-phase", "traffic/read",
                  "traffic/written", "circuit-status", "stream-status"]
             )
         except control.ControlError:
-            return {"running": False, "settings": saved, "ui_version": self.version}
+            return {"running": False, **common}
         return {
+            **common,
             "running": True,
-            "ui_version": self.version,
             "tor_version": info.get("version", ""),
             "bootstrap": control.parse_bootstrap(
                 info.get("status/bootstrap-phase", "")),
@@ -80,8 +85,15 @@ class App:
             },
             "circuits": self._circuits(
                 info.get("circuit-status", ""), info.get("stream-status", "")),
-            "settings": saved,
         }
+
+    def path_of(self, circuit_id):
+        """Relais d'un circuit, tels que la page les affiche."""
+        text = self.tor.getinfo(["circuit-status"]).get("circuit-status", "")
+        for circuit in self._circuits(text, ""):
+            if circuit["id"] == circuit_id:
+                return circuit["path"]
+        return []
 
     def _circuits(self, circuit_text, stream_text):
         targets = {}
@@ -156,6 +168,31 @@ class App:
             self.tor.signal("NEWNYM")
         except control.ControlError as error:
             return 503, {"error": str(error)}
+        return 200, {"ok": True}
+
+    def start_speed(self, body):
+        """Lance une mesure (« test ») ou une recherche de chemin (« search »)."""
+        mode = body.get("mode") if isinstance(body, dict) else None
+        if mode not in ("test", "search"):
+            return 400, {"error": "Mode de mesure inconnu."}
+        try:
+            info = self.tor.getinfo(["status/bootstrap-phase"])
+        except control.ControlError:
+            info = {}
+        if control.parse_bootstrap(info.get("status/bootstrap-phase", "")) < 100:
+            return 409, {"error": "Le routage est inactif : il n'y a pas de "
+                                  "chemin Tor à mesurer."}
+        if mode == "search" and settings.load(
+                self.settings_path)["isolate_destinations"]:
+            return 409, {"error": "Avec « Une adresse IP par destination », "
+                                  "chaque site a son propre chemin : il n'y a "
+                                  "pas un chemin unique à accélérer."}
+        if not self.speed.start(mode):
+            return 409, {"error": "Une mesure est déjà en cours."}
+        return 202, {"ok": True}
+
+    def stop_speed(self):
+        self.speed.stop()
         return 200, {"ok": True}
 
     def save_settings(self, values):
@@ -242,6 +279,10 @@ def make_handler(app, allowed_hosts):
                 self._json(200, {"ok": True})
             elif route == ("POST", "/api/identity"):
                 self._json(*app.new_identity())
+            elif route == ("POST", "/api/speed"):
+                self._json(*app.start_speed(self._body()))
+            elif route == ("POST", "/api/speed/stop"):
+                self._json(*app.stop_speed())
             elif route == ("PUT", "/api/settings"):
                 self._json(*app.save_settings(self._body()))
             else:

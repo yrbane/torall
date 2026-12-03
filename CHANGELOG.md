@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.2.0 — 2026-12-03 · « Chemin rapide »
+
+Mesurer la vitesse du chemin Tor, et en chercher un plus rapide.
+
+### Page de réglages
+
+- Nouveau bloc **« Vitesse du chemin »**, sous l'itinéraire.
+- **« Tester la vitesse »** : chronomètre la réponse d'un site
+  (`check.torproject.org`) à travers le circuit en cours, sans rien changer.
+- **« Chercher un chemin plus rapide »** : mesure le chemin en cours, demande une
+  nouvelle identité, mesure le suivant, et recommence jusqu'à six fois. La
+  recherche garde tout de suite un chemin nettement plus rapide que celui de
+  départ (30 % de mieux) ; après trois essais, elle se contente d'un chemin à
+  10 % du meilleur vu. Elle peut être arrêtée à tout moment.
+- Chaque chemin mesuré est listé avec ses pays, son adresse de sortie et son
+  temps de réponse ; en fin de recherche, la carte montre le chemin retenu.
+- La page dit ce que la recherche coûte : dix secondes entre deux essais (limite
+  de Tor), une adresse IP qui change à chaque essai, et un gain qui dure jusqu'au
+  prochain renouvellement des circuits. Tor ne permettant pas de revenir à un
+  circuit quitté, la recherche peut aussi finir sur un chemin plus lent : elle le
+  dit.
+- Une mesure que Tor ne voit pas passer est refusée, pour ne jamais présenter la
+  vitesse de la connexion directe comme celle de Tor.
+- Recherche indisponible avec « Une adresse IP par destination » : chaque site a
+  alors son propre chemin.
+
+### Outillage
+
+- 23 nouveaux tests Python (règle de décision, recherche, sonde, API).
+
 ## 1.1.0 — 2026-12-03 · « Tableau de bord »
 
 Une page locale pour voir le trajet de ses données et régler Tor.
