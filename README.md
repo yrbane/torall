@@ -40,11 +40,63 @@ via Tor, avec une icône dans la barre supérieure dont la couleur reflète l'é
   verdict avec l'IP de sortie.
 - **Réparer** / **Désactiver** : proposés quand Tor est tombé — relancer Tor, ou
   revenir au trafic direct.
+- **Réglages de Tor…** : ouvre la page de réglages dans le navigateur.
+
+## Réglages de Tor
+
+![Page de réglages : carte du trajet, itinéraire commenté et réglages documentés](docs/screenshots/settings.png)
+
+Une page locale, servie à la demande, pour voir par où passent vos données et
+régler Tor sans toucher à un fichier de configuration. Chaque réglage y est
+expliqué : ce qu'il fait, ce qu'il coûte, et l'option Tor qu'il pilote.
+
+- **Carte du trajet** : les trois relais du circuit sélectionné, cadrés sur la
+  carte, avec pour chacun son pays, son nom, son adresse IP et ce qu'il sait de
+  vous. La liste des circuits ouverts montre quels sites passent par lequel.
+- **Changer d'adresse IP** en un clic (nouvelle identité Tor), et **vérifier** comment
+  Internet vous voit.
+- **Débit** en direct, reçu et envoyé.
+
+| Réglage | Effet | Option pilotée |
+|---------|-------|----------------|
+| Pays de sortie | Apparaître depuis les pays choisis (cliquables sur la carte, avec le nombre de relais de sortie disponibles par pays) | `ExitNodes` |
+| Pays d'entrée | Choisir le pays du premier relais | `EntryNodes` |
+| Pays à éviter | Écarter des pays de tout le circuit | `ExcludeNodes` |
+| Exclusion stricte | Rendre cette exclusion absolue | `StrictNodes` |
+| Renouvellement des circuits | Changer d'IP automatiquement, de 1 à 60 minutes | `MaxCircuitDirtiness` |
+| Une adresse IP par destination | Empêcher deux sites de recouper vos visites | `IsolateDestAddr` |
+| Accès au réseau local | Autoriser ou fermer le LAN (Wi-Fi public) | pare-feu nftables |
+| Réseau restrictif | Ne passer que par les ports 80 et 443 | `ReachableAddresses` |
+| Relais joignables en IPv6 | Laisser Tor joindre son relais d'entrée en IPv6 | `ClientUseIPv6` |
+| Bourrage du trafic | Automatique, réduit ou désactivé | `ConnectionPadding` |
+
+Les réglages s'appliquent à chaud (Tor recharge sa configuration, les nouvelles
+connexions les utilisent aussitôt) et sont conservés dans
+`~/.config/torall/settings.conf`. Routage inactif, ils se préparent quand même et
+s'appliquent à l'activation.
+
+**Le nombre de relais ne se règle pas** : Tor fixe la longueur des circuits à trois
+et n'offre aucune option pour la changer. La page explique pourquoi.
+
+### Sécurité de la page
+
+- Le serveur n'écoute que sur `127.0.0.1`, sur un port libre, et son API exige un
+  jeton aléatoire remis dans l'URL d'ouverture : ni une page web tierce ni un autre
+  compte de la machine ne peuvent piloter Tor à travers lui. Il s'arrête seul après
+  cinq minutes sans page ouverte.
+- La page ne charge aucune ressource externe (carte du monde embarquée).
+- Le fichier de réglages appartient à l'utilisateur, mais il est relu par le helper
+  root : celui-ci n'accepte que des clés connues et des valeurs validées par des
+  expressions strictes, et refuse de démarrer (plutôt que d'ignorer) si le fichier
+  est invalide.
+- Le port de contrôle de Tor (`127.0.0.1:9041`) est protégé par un cookie, dont une
+  copie est remise au seul utilisateur qui a activé le routage.
 
 ## Prérequis
 
 - GNOME Shell 45 à 51.
 - `tor`, `nftables`, `polkit` — sur Arch : `pacman -S tor nftables polkit`.
+- `python3` (bibliothèque standard seule) pour la page de réglages.
 - Un utilisateur système `tor` (fourni par le paquet `tor`).
 
 ## Installation
@@ -68,7 +120,7 @@ trafic direct.
 
 ```bash
 make lint    # shellcheck, shfmt, syntaxe JS et JSON
-make test    # tests bats du helper + tests node de la logique de l'extension
+make test    # tests bats du helper, tests node de l'extension, tests Python de la page
 make e2e     # cycle complet de l'extension dans un GNOME Shell headless isolé
 make dist    # dist/torall@seb.shell-extension.zip
 ```
@@ -79,6 +131,9 @@ make dist    # dist/torall@seb.shell-extension.zip
   fuite y émet du trafic et vérifie où il aboutit. Le pare-feu de la machine n'est
   jamais touché.
 - `tests/logic.test.mjs` : logique pure de l'extension.
+- `tests/ui/` : schéma des réglages, protocole du port de contrôle et API HTTP de
+  la page, face à un faux Tor ; vérifie aussi que le helper accepte tout ce que la
+  page sait écrire.
 - `tests/e2e.sh` : charge l'extension dans un GNOME Shell headless (HOME et bus
   D-Bus jetables, `pkexec` simulé) et déroule OFF → démarrage → ON → panne →
   réparer → OFF → refus polkit.
@@ -89,9 +144,11 @@ make dist    # dist/torall@seb.shell-extension.zip
 ## Structure
 
 ```
-src/torall-helper           script privilégié (start|stop|status)
+src/torall-helper           script privilégié (start|stop|status|reload)
 src/org.seb.torall.policy   règle polkit
 src/extension/              extension GNOME (extension.js, logic.js, metadata.json, stylesheet.css)
+src/extension/ui/           page de réglages : serveur local (Python) et page statique
+tools/build-world.mjs       régénère la carte du monde embarquée (Natural Earth)
 tests/                      tests bats, node et E2E
 install.sh, uninstall.sh    déploiement
 docs/superpowers/specs/     spec de conception
@@ -106,7 +163,9 @@ docs/superpowers/specs/     spec de conception
 - L'IPv6 est bloqué, pas routé via Tor.
 - Le routage ne survit pas à un redémarrage : au boot, le trafic est direct tant
   que l'interrupteur n'a pas été réactivé.
-- Pas de sélection de pays de sortie, de bridges/obfs4, ni d'interface de
-  préférences.
+- Pas de bridges ni de transports obfs4/Snowflake : torall ne contourne pas un
+  réseau qui bloque Tor.
+- Les pays des relais viennent de la base GeoIP livrée avec Tor : une estimation,
+  pas une garantie.
 - Le routage transparent masque l'adresse IP, pas l'empreinte des applications :
   pour naviguer anonymement, Tor Browser reste l'outil adapté.

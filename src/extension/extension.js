@@ -13,7 +13,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-import {isDenied, stateFromStatus, parseTorCheck, versionLabel} from './logic.js';
+import {isDenied, isBadSettings, stateFromStatus, parseTorCheck, versionLabel} from './logic.js';
 
 // Chemin absolu : c'est celui que la règle polkit autorise sans mot de passe.
 const HELPER = '/usr/local/bin/torall-helper';
@@ -32,8 +32,10 @@ const State = {
 
 const TorAllIndicator = GObject.registerClass(
 class TorAllIndicator extends PanelMenu.Button {
-    _init(metadata) {
+    _init(metadata, path) {
         super._init(0.0, TITLE);
+
+        this._path = path;         // dossier de l'extension (contient ui/)
 
         this._busy = false;        // une action start/stop est en cours
         this._destroyed = false;
@@ -55,6 +57,7 @@ class TorAllIndicator extends PanelMenu.Button {
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._checkItem = this.menu.addAction(_('Vérifier la connexion'), () => this._checkConnection());
+        this.menu.addAction(_('Réglages de Tor…'), () => this._openSettings());
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this.menu.addMenuItem(new PopupMenu.PopupMenuItem(versionLabel(metadata), {reactive: false}));
@@ -131,7 +134,9 @@ class TorAllIndicator extends PanelMenu.Button {
             this._notify(_('Autorisation refusée — routage inchangé.'));
             await this._resync();
         } else {
-            this._notify(_('Échec du démarrage de Tor — le trafic reste direct.'));
+            this._notify(isBadSettings(code)
+                ? _('Réglages invalides — ouvrez « Réglages de Tor… » pour les corriger. Le trafic reste direct.')
+                : _('Échec du démarrage de Tor — le trafic reste direct.'));
             await this._resync();
         }
     }
@@ -168,6 +173,19 @@ class TorAllIndicator extends PanelMenu.Button {
         if (next !== this._state) this._setState(next);
     }
 
+    // Ouvre la page de réglages : un petit serveur local (python3) qui se lance à
+    // la demande, ouvre le navigateur et s'arrête seul une fois la page fermée.
+    _openSettings() {
+        try {
+            Gio.Subprocess.new(
+                ['python3', '-B', `${this._path}/ui/server.py`, '--open'],
+                Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
+        } catch (e) {
+            console.error('torall: échec du lancement des réglages', e);
+            this._notify(_('Impossible d\'ouvrir les réglages : python3 est-il installé ?'));
+        }
+    }
+
     // Interroge check.torproject.org : confirme (ou non) la sortie par Tor.
     _checkConnection() {
         const session = new Soup.Session({timeout: CHECK_TIMEOUT_S});
@@ -199,7 +217,7 @@ class TorAllIndicator extends PanelMenu.Button {
 
 export default class TorAllExtension extends Extension {
     enable() {
-        this._indicator = new TorAllIndicator(this.metadata);
+        this._indicator = new TorAllIndicator(this.metadata, this.path);
         Main.panel.addToStatusArea('torall', this._indicator);
     }
 

@@ -10,6 +10,7 @@ setup() {
     export TORALL_TORRC="$TESTDIR/torrc"
     export TORALL_PIDFILE="$TESTDIR/tor.pid"
     export TORALL_BOOTSTRAP_TIMEOUT=2
+    export TORALL_SETTINGS="$TESTDIR/settings.conf"
     TORALL_TOR_UID="$(id -un)" # évite runuser/chown vers un autre user en test
     export TORALL_TOR_UID
 
@@ -32,12 +33,14 @@ STUB
     chmod +x "$TESTDIR/nft"
     export TORALL_NFT_BIN="$TESTDIR/nft"
 
-    # Faux tor : écrit un log "Bootstrapped 100%" et laisse un processus vivant.
+    # Faux tor : écrit un log "Bootstrapped 100%", un cookie de contrôle, et laisse
+    # un processus vivant qui journalise les SIGHUP (rechargement de config).
     cat >"$TESTDIR/tor" <<'STUB'
 #!/usr/bin/env bash
-mkdir -p "$TORALL_DATA_DIR"
+mkdir -p "$TORALL_DATA_DIR" "$TORALL_RUN_DIR"
 echo "Bootstrapped 100% (done)" >> "$TORALL_DATA_DIR/tor.log"
-sleep 30 &   # reste vivant
+echo "cookie-secret" > "$TORALL_RUN_DIR/control.cookie"
+bash -c 'trap "echo hup >> \"$TORALL_DATA_DIR/hup.log\"" HUP; for _ in $(seq 150); do sleep 0.2; done' &
 echo $! > "$TORALL_PIDFILE"
 STUB
     chmod +x "$TESTDIR/tor"
@@ -202,4 +205,126 @@ rule_line() {
     stub_tor_never_bootstraps
     run "$HELPER" start
     [ "$status" -eq 3 ]
+}
+
+# --- Réglages utilisateur (settings.conf) ---
+
+@test "sans réglages : torrc par défaut, port de contrôle protégé par cookie" {
+    "$HELPER" start
+    grep -q "^ControlPort 127.0.0.1:9041$" "$TORALL_TORRC"
+    grep -q "^CookieAuthentication 1$" "$TORALL_TORRC"
+    grep -q "^TransPort 127.0.0.1:9040$" "$TORALL_TORRC"
+    run grep -q "ExitNodes" "$TORALL_TORRC"
+    [ "$status" -ne 0 ]
+}
+
+@test "réglages : pays de sortie, d'entrée et exclus" {
+    printf 'exit_countries=de,nl\nentry_countries=fr\nexclude_countries=ru,cn\nstrict_nodes=1\n' >"$TORALL_SETTINGS"
+    "$HELPER" start
+    grep -q "^ExitNodes {de},{nl}$" "$TORALL_TORRC"
+    grep -q "^EntryNodes {fr}$" "$TORALL_TORRC"
+    grep -q "^ExcludeNodes {ru},{cn}$" "$TORALL_TORRC"
+    grep -q "^StrictNodes 1$" "$TORALL_TORRC"
+}
+
+@test "réglages : durée de vie des circuits, isolation, pare-feu restrictif, bourrage, IPv6" {
+    printf 'circuit_lifetime=120\nisolate_destinations=1\nrestricted_firewall=1\npadding=reduced\ntor_ipv6=1\n' >"$TORALL_SETTINGS"
+    "$HELPER" start
+    grep -q "^MaxCircuitDirtiness 120$" "$TORALL_TORRC"
+    grep -q "^TransPort 127.0.0.1:9040 IsolateDestAddr$" "$TORALL_TORRC"
+    grep -q "^ReachableAddresses \*:80,\*:443$" "$TORALL_TORRC"
+    grep -q "^ReducedConnectionPadding 1$" "$TORALL_TORRC"
+    grep -q "^ClientUseIPv6 1$" "$TORALL_TORRC"
+}
+
+@test "réglages : padding=off désactive le bourrage" {
+    echo 'padding=off' >"$TORALL_SETTINGS"
+    "$HELPER" start
+    grep -q "^ConnectionPadding 0$" "$TORALL_TORRC"
+}
+
+@test "réglages : lignes vides et commentaires ignorés" {
+    printf '# commentaire\n\nexit_countries=ch\n' >"$TORALL_SETTINGS"
+    "$HELPER" start
+    grep -q "^ExitNodes {ch}$" "$TORALL_TORRC"
+}
+
+@test "réglage invalide : refus (code 4), rien n'est lancé, valeur jamais affichée" {
+    echo 'exit_countries=fr;SocksPort 0.0.0.0:9050' >"$TORALL_SETTINGS"
+    run "$HELPER" start
+    [ "$status" -eq 4 ]
+    [[ "$output" != *SocksPort* ]]
+    [ ! -f "$TORALL_PIDFILE" ]
+    [ ! -f "$NFT_STATE.log" ]
+}
+
+@test "réglage invalide : clé inconnue, saut de ligne injecté, borne dépassée" {
+    for bad in 'Bridge=1.2.3.4:443' 'circuit_lifetime=5' 'circuit_lifetime=99999' \
+        'strict_nodes=2' 'padding=max' 'exit_countries=FR' 'exit_countries=fra' 'allow_lan='; do
+        echo "$bad" >"$TORALL_SETTINGS"
+        run "$HELPER" start
+        [ "$status" -eq 4 ]
+    done
+}
+
+@test "allow_lan=0 : le LAN n'est plus autorisé, sauf DHCP" {
+    echo 'allow_lan=0' >"$TORALL_SETTINGS"
+    "$HELPER" start
+    run grep -q "ip daddr @lan accept" "$RULESET"
+    [ "$status" -ne 0 ]
+    grep -q "ip daddr @lan udp dport 67 accept" "$RULESET"
+}
+
+@test "allow_lan par défaut : LAN autorisé" {
+    "$HELPER" start
+    grep -q "ip daddr @lan accept" "$RULESET"
+}
+
+@test "start publie le cookie de contrôle pour l'interface (mode 600)" {
+    "$HELPER" start
+    [ "$(cat "$TORALL_RUN_DIR/ui.cookie")" = "cookie-secret" ]
+    [ "$(stat -c %a "$TORALL_RUN_DIR/ui.cookie")" = "600" ]
+}
+
+@test "stop retire le cookie publié" {
+    "$HELPER" start
+    "$HELPER" stop
+    [ ! -f "$TORALL_RUN_DIR/ui.cookie" ]
+}
+
+@test "reload inactif : code 2, rien n'est touché" {
+    run "$HELPER" reload
+    [ "$status" -eq 2 ]
+    [ ! -f "$NFT_STATE.log" ]
+}
+
+@test "reload actif : torrc réécrit, Tor reçoit SIGHUP, règles rejouées" {
+    "$HELPER" start
+    echo 'exit_countries=se' >"$TORALL_SETTINGS"
+    run "$HELPER" reload
+    [ "$status" -eq 0 ]
+    grep -q "^ExitNodes {se}$" "$TORALL_TORRC"
+    sleep 0.5
+    [ "$(grep -c hup "$TORALL_DATA_DIR/hup.log")" -eq 1 ]
+    [ "$(grep -c '^-f' "$NFT_STATE.log")" -eq 2 ]
+    run "$HELPER" status
+    [ "$status" -eq 0 ]
+}
+
+@test "reload avec réglage invalide : code 4, configuration en place conservée" {
+    echo 'exit_countries=de' >"$TORALL_SETTINGS"
+    "$HELPER" start
+    echo 'exit_countries=??' >"$TORALL_SETTINGS"
+    run "$HELPER" reload
+    [ "$status" -eq 4 ]
+    grep -q "^ExitNodes {de}$" "$TORALL_TORRC"
+    [ ! -f "$TORALL_DATA_DIR/hup.log" ]
+}
+
+@test "le vrai tor valide le torrc généré avec tous les réglages" {
+    command -v tor >/dev/null || skip "tor absent"
+    printf 'exit_countries=de,nl\nentry_countries=fr\nexclude_countries=ru\nstrict_nodes=1\ncircuit_lifetime=300\nisolate_destinations=1\nrestricted_firewall=1\npadding=reduced\ntor_ipv6=1\nallow_lan=0\n' >"$TORALL_SETTINGS"
+    "$HELPER" start
+    run tor --verify-config --hush -f "$TORALL_TORRC"
+    [ "$status" -eq 0 ]
 }

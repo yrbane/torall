@@ -1,5 +1,54 @@
 # Changelog
 
+## 1.1.0 — 2026-12-03 · « Tableau de bord »
+
+Une page locale pour voir le trajet de ses données et régler Tor.
+
+### Page de réglages
+
+- Nouvelle entrée de menu **« Réglages de Tor… »** : ouvre dans le navigateur une
+  page servie par un petit serveur local (Python, bibliothèque standard seule),
+  lancé à la demande et arrêté après cinq minutes d'inactivité.
+- **Carte du trajet** : les relais du circuit sélectionné tracés sur une carte du
+  monde embarquée, cadrée automatiquement, et un itinéraire qui dit pour chaque
+  relais son pays, son nom, son IP et ce qu'il sait de vous.
+- **Circuits ouverts** avec les destinations qui les empruntent, **débit** en direct,
+  bouton **« Changer d'adresse IP »** (nouvelle identité) et vérification de la
+  connexion.
+- **Dix réglages documentés** : pays de sortie, d'entrée et à éviter, exclusion
+  stricte, renouvellement des circuits, une IP par destination, accès au réseau
+  local, réseau restrictif (80/443), relais en IPv6, bourrage du trafic. Chacun
+  explique son effet, son coût et l'option Tor pilotée.
+- Choix des pays de sortie au clic sur la carte, avec le **nombre de relais de
+  sortie par pays** ; un pays sans relais ne peut pas être choisi.
+- La page explique aussi ce qui ne se règle pas — le nombre de relais, fixé à trois
+  par Tor — et pourquoi.
+- API protégée par jeton, écoute sur `127.0.0.1` uniquement, aucune ressource
+  externe.
+
+### Helper
+
+- Lecture de `~/.config/torall/settings.conf` : clés sur liste blanche, valeurs
+  validées par expressions strictes, fichier lu sous l'identité de l'appelant. Un
+  fichier invalide fait échouer l'action (code 4) au lieu d'être ignoré.
+- Nouvelle action **`reload`** : applique les réglages à chaud (SIGHUP à Tor,
+  règles rejouées).
+- Port de contrôle de Tor sur `127.0.0.1:9041`, protégé par cookie ; une copie du
+  cookie est remise à l'utilisateur appelant.
+- Mode **réseau local fermé** : seul le DHCP reste autorisé hors de Tor.
+
+### Extension
+
+- Notification dédiée quand le démarrage échoue à cause de réglages invalides.
+
+### Outillage
+
+- 40 tests Python (schéma, protocole de contrôle, API HTTP face à un faux Tor),
+  16 nouveaux tests bats dont la validation du torrc généré par le vrai `tor`.
+- `install.sh` vérifie `python3` et installe la page avec l'extension.
+- **Mise à jour** : relancer `./install.sh` (le helper change) puis rouvrir la
+  session.
+
 ## 1.0.1 — 2026-12-03 · « CI verte »
 
 - Tests : le nettoyage de `tests/helper.bats` n'utilise plus la forme

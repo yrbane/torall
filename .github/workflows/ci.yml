@@ -18,7 +18,7 @@ jobs:
       - name: Dépendances
         run: |
           sudo apt-get update
-          sudo apt-get install -y bats shellcheck shfmt nftables iproute2 zip
+          sudo apt-get install -y bats shellcheck shfmt nftables iproute2 zip tor
 
       # Les tests d'intégration nft tournent dans un namespace utilisateur+réseau,
       # qu'AppArmor restreint par défaut sur Ubuntu 24.04.

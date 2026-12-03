@@ -9,9 +9,9 @@ UUID="torall@seb"
 EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$UUID"
 
 echo "==> Vérification des prérequis"
-for bin in tor nft pkexec; do
+for bin in tor nft pkexec python3; do
     command -v "$bin" >/dev/null 2>&1 ||
-        echo "   ! '$bin' est introuvable (Arch : pacman -S tor nftables polkit)"
+        echo "   ! '$bin' est introuvable (Arch : pacman -S tor nftables polkit python)"
 done
 id tor >/dev/null 2>&1 ||
     echo "   ! L'utilisateur 'tor' est absent : installe le paquet 'tor'."
@@ -22,8 +22,10 @@ sudo install -o root -g root -m 644 "$SRC/org.seb.torall.policy" \
     /usr/share/polkit-1/actions/org.seb.torall.policy
 
 echo "==> Installation de l'extension GNOME dans $EXT_DIR"
+rm -rf "$EXT_DIR"
 mkdir -p "$EXT_DIR"
-cp "$SRC"/extension/* "$EXT_DIR/"
+cp -r "$SRC"/extension/. "$EXT_DIR/"
+find "$EXT_DIR" -name __pycache__ -prune -exec rm -rf {} +
 
 echo
 echo "Terminé. Pour activer :"

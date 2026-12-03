@@ -9,7 +9,7 @@ HELPER="/usr/local/bin/torall-helper"
 
 echo "==> Désactivation de l'extension"
 gnome-extensions disable "$UUID" 2>/dev/null || true
-rm -rf "$EXT_DIR"
+rm -rf "$EXT_DIR" "${XDG_CONFIG_HOME:-$HOME/.config}/torall"
 
 echo "==> Arrêt du routage et suppression des fichiers système (sudo requis)"
 if [[ -x "$HELPER" ]]; then

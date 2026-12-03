@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 
 import {
     isDenied,
+    isBadSettings,
     stateFromStatus,
     parseTorCheck,
     versionLabel,
@@ -18,6 +19,12 @@ test('isDenied : pkexec annulé (126), refusé (127) ou introuvable (-1)', () =>
 test('isDenied : les codes du helper ne sont pas des refus', () => {
     for (const code of [0, 2, 3, 64])
         assert.equal(isDenied(code), false);
+});
+
+test('isBadSettings : seul le code 4 du helper', () => {
+    assert.equal(isBadSettings(4), true);
+    for (const code of [0, 2, 3, 126, -1])
+        assert.equal(isBadSettings(code), false);
 });
 
 test('stateFromStatus : codes du helper vers états', () => {

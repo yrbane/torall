@@ -18,7 +18,7 @@ mkdir -p "$W/home" "$W/run" "$W/bin" "$W/state"
 chmod 700 "$W/run"
 
 EXT="$W/home/.local/share/gnome-shell/extensions/torall@seb"
-mkdir -p "$EXT" && cp "$REPO"/src/extension/* "$EXT/"
+mkdir -p "$EXT" && cp -r "$REPO"/src/extension/. "$EXT/"
 
 cat >"$W/bin/nft" <<'S'
 #!/usr/bin/env bash
@@ -36,6 +36,10 @@ sleep 2
 echo "Bootstrapped 100% (done)" >> "$TORALL_DATA_DIR/tor.log"
 sleep 300 &
 echo $! > "$TORALL_PIDFILE"
+S
+cat >"$W/bin/xdg-open" <<S
+#!/usr/bin/env bash
+echo "\$1" >> "$W/state/opened.log"
 S
 cat >"$W/bin/pkexec" <<S
 #!/usr/bin/env bash
@@ -96,6 +100,10 @@ gnome-extensions disable torall@seb; sleep 1
 echo "8 disable     : indicateur présent = $(ev "Main.panel.statusArea.torall !== undefined")"
 gnome-extensions enable torall@seb; sleep 2
 echo "9 ré-enable   : $(state)"
+ev "Main.panel.statusArea.torall._openSettings()" >/dev/null
+sleep 3
+echo "10 réglages   : page ouverte = $(grep -c "^http://127.0.0.1:[0-9]*/#token=" "$W/state/opened.log" 2>/dev/null)"
+pkill -f "$HOME/.local/share/gnome-shell/extensions/torall@seb/ui/server.py"
 kill $SHELL_PID; wait $SHELL_PID 2>/dev/null
 '
 echo "--- appels pkexec : $(sort "$W/state/pkexec.log" | uniq -c | tr '\n' ';')"

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>torall — réglages de Tor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>torall</h1>
+      <p id="status" class="status" role="status">Connexion…</p>
+    </div>
+    <div class="actions">
+      <button id="btn-identity" type="button" class="primary" disabled>Changer d'adresse IP</button>
+      <button id="btn-check" type="button" disabled>Vérifier ma connexion</button>
+    </div>
+  </header>
+
+  <p id="notice" class="notice" hidden></p>
+
+  <main>
+    <section class="journey" aria-labelledby="journey-title">
+      <div class="journey-head">
+        <h2 id="journey-title">Le trajet de vos données</h2>
+        <p id="journey-sub" class="muted"></p>
+      </div>
+      <div class="map-wrap">
+        <svg id="map" role="img" aria-label="Carte du monde montrant les trois relais du circuit sélectionné"></svg>
+        <button id="btn-zoom" type="button" class="map-zoom" hidden>Voir le monde entier</button>
+        <p class="map-hint muted">Cliquez un pays pour l'ajouter aux pays de sortie ou l'en retirer.</p>
+      </div>
+      <ol id="itinerary" class="itinerary" aria-label="Étapes du circuit"></ol>
+    </section>
+
+    <div class="columns">
+      <section class="settings" aria-labelledby="settings-title">
+        <h2 id="settings-title">Réglages</h2>
+        <form id="settings-form" novalidate></form>
+
+        <section class="fixed" aria-labelledby="fixed-title">
+          <h3 id="fixed-title">Ce qui ne se règle pas, et pourquoi</h3>
+          <dl>
+            <dt>Le nombre de relais : toujours trois</dt>
+            <dd>Tor fixe la longueur des circuits à trois relais et n'offre aucune option pour la changer. Avec trois, aucun relais ne connaît à la fois qui vous êtes et ce que vous consultez. Un quatrième ralentirait tout sans rien ajouter : un observateur capable de surveiller l'entrée et la sortie n'a pas besoin du milieu. Deux suffiraient à vous identifier si l'un d'eux était malveillant.</dd>
+            <dt>Le choix d'un relais précis</dt>
+            <dd>On peut orienter Tor par pays, pas lui imposer ses relais un à un : un circuit choisi à la main est un circuit reconnaissable.</dd>
+            <dt>L'UDP et l'IPv6</dt>
+            <dd>Tor ne transporte que du TCP. La visioconférence, certains jeux et l'IPv6 sont bloqués tant que le routage est actif, pour qu'ils ne partent pas en clair.</dd>
+          </dl>
+        </section>
+      </section>
+
+      <aside class="live" aria-labelledby="live-title">
+        <h2 id="live-title">En ce moment</h2>
+        <div class="traffic">
+          <div><span class="traffic-label">Reçu</span> <strong id="rate-down">—</strong> <span id="total-down" class="muted"></span></div>
+          <div><span class="traffic-label">Envoyé</span> <strong id="rate-up">—</strong> <span id="total-up" class="muted"></span></div>
+          <svg id="spark" class="spark" viewBox="0 0 240 48" preserveAspectRatio="none" aria-hidden="true"></svg>
+        </div>
+        <h3>Circuits ouverts</h3>
+        <p class="muted small">Tor en garde plusieurs d'avance. Cliquez-en un pour le voir sur la carte.</p>
+        <ul id="circuits" class="circuits"></ul>
+        <p id="versions" class="muted small"></p>
+      </aside>
+    </div>
+  </main>
+
+  <div id="applybar" class="applybar" hidden>
+    <span id="apply-msg">Réglages modifiés.</span>
+    <button id="btn-reset" type="button">Annuler</button>
+    <button id="btn-apply" type="button" class="primary">Appliquer les réglages</button>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

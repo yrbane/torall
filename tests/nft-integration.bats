@@ -101,6 +101,15 @@ in_ns() {
     [[ "$output" == *"tcp_dns_lan_refused=yes"* ]]
 }
 
+@test "nft réel : réseau local fermé (allow_lan=0), seul DHCP reste autorisé" {
+    echo 'allow_lan=0' >"$TESTDIR/settings.conf"
+    export TORALL_SETTINGS="$TESTDIR/settings.conf"
+    run in_ns '"$HELPER" start >/dev/null 2>&1 || exit 1; nft list table inet torall; kill "$(cat "$TORALL_PIDFILE")"'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"ip daddr @lan udp dport 67 accept"* ]]
+    [[ "$output" != *"ip daddr @lan accept"* ]]
+}
+
 @test "nft réel : stop ne laisse aucune table torall" {
     run in_ns '"$HELPER" start >/dev/null 2>&1; "$HELPER" stop >/dev/null 2>&1; nft list ruleset'
     [ "$status" -eq 0 ]
