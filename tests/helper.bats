@@ -48,7 +48,9 @@ STUB
 }
 
 teardown() {
-    [[ -f "$TORALL_PIDFILE" ]] && kill "$(cat "$TORALL_PIDFILE")" 2>/dev/null || true
+    if [[ -f "$TORALL_PIDFILE" ]]; then
+        kill "$(cat "$TORALL_PIDFILE")" 2>/dev/null || true
+    fi
     rm -rf "$TESTDIR"
 }
 

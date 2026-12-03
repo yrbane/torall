@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 — 2026-12-03 · « CI verte »
+
+- Tests : le nettoyage de `tests/helper.bats` n'utilise plus la forme
+  `A && B || C`, refusée par le shellcheck de la CI (Ubuntu 24.04). Aucun
+  changement fonctionnel par rapport à la 1.0.0.
+
 ## 1.0.0 — 2026-12-03 · « Zéro fuite »
 
 Première version publiée : l'extension couvre toute la spec, et le routage est
