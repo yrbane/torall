@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Dépendances
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bats shellcheck shfmt nftables iproute2 zip
+
+      # Les tests d'intégration nft tournent dans un namespace utilisateur+réseau,
+      # qu'AppArmor restreint par défaut sur Ubuntu 24.04.
+      - name: Autoriser les namespaces non privilégiés
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Lint
+        run: make lint
+
+      - name: Tests
+        run: |
+          set -o pipefail
+          make test | tee test.log
+          # Un test d'intégration sauté serait un faux vert.
+          ! grep -q '# skip' test.log
+
+      - name: Paquet de l'extension
+        run: make dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: torall-extension
+          path: dist/*.zip

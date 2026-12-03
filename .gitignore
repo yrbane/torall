@@ -1,2 +1,3 @@
 .bats/
 node_modules/
+dist/

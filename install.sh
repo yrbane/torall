@@ -8,21 +8,22 @@ SRC="$(cd "$(dirname "$0")/src" && pwd)"
 UUID="torall@seb"
 EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$UUID"
 
+echo "==> Vérification des prérequis"
+for bin in tor nft pkexec; do
+    command -v "$bin" >/dev/null 2>&1 ||
+        echo "   ! '$bin' est introuvable (Arch : pacman -S tor nftables polkit)"
+done
+id tor >/dev/null 2>&1 ||
+    echo "   ! L'utilisateur 'tor' est absent : installe le paquet 'tor'."
+
 echo "==> Installation du helper et de la policy (sudo requis)"
 sudo install -o root -g root -m 755 "$SRC/torall-helper" /usr/local/bin/torall-helper
 sudo install -o root -g root -m 644 "$SRC/org.seb.torall.policy" \
     /usr/share/polkit-1/actions/org.seb.torall.policy
 
-echo "==> Vérification du prérequis : utilisateur 'tor'"
-if ! id tor >/dev/null 2>&1; then
-    echo "   ! L'utilisateur 'tor' est absent. Installe le paquet 'tor' (pacman -S tor)"
-    echo "     ou ajuste TORALL_TOR_UID dans le helper."
-fi
-
 echo "==> Installation de l'extension GNOME dans $EXT_DIR"
 mkdir -p "$EXT_DIR"
-cp "$SRC/extension/extension.js" "$SRC/extension/metadata.json" \
-   "$SRC/extension/stylesheet.css" "$EXT_DIR/"
+cp "$SRC"/extension/* "$EXT_DIR/"
 
 echo
 echo "Terminé. Pour activer :"

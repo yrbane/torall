@@ -10,37 +10,33 @@ setup() {
     export TORALL_TORRC="$TESTDIR/torrc"
     export TORALL_PIDFILE="$TESTDIR/tor.pid"
     export TORALL_BOOTSTRAP_TIMEOUT=2
-    export TORALL_TOR_UID="$(id -un)"      # évite runuser/chown vers un autre user en test
+    TORALL_TOR_UID="$(id -un)" # évite runuser/chown vers un autre user en test
+    export TORALL_TOR_UID
 
-    # Faux nft : journalise les appels dans un fichier, simule un état persistant.
+    # Faux nft : journalise les appels, mémorise le dernier jeu de règles chargé
+    # et simule la présence de la table.
     export NFT_STATE="$TESTDIR/nft_state"
-    cat > "$TESTDIR/nft" <<'STUB'
+    cat >"$TESTDIR/nft" <<'STUB'
 #!/usr/bin/env bash
-log="$NFT_STATE.log"; echo "$*" >> "$log"
+echo "$*" >> "$NFT_STATE.log"
 case "$1 $2" in
-  "list table") grep -q "created:$3 $4" "$NFT_STATE" 2>/dev/null && exit 0 || exit 1 ;;
-  "delete table") sed -i "/created:$3 $4/d" "$NFT_STATE" 2>/dev/null || true; exit 0 ;;
+  "list table") [[ -f "$NFT_STATE.table.$4" ]] ;  exit ;;
+  "delete table") rm -f "$NFT_STATE.table.$4"; exit 0 ;;
 esac
-# `nft -f -` : lit la stdin ; on repère la table par son nom dans le flux.
 if [[ "$1" == "-f" ]]; then
-  content="$(cat)"
-  [[ "$content" =~ table\ inet\ torall6 ]] && echo "created:inet torall6" >> "$NFT_STATE"
-  [[ "$content" =~ table\ inet\ torall[^6] || "$content" =~ table\ inet\ torall$ ]] && echo "created:inet torall" >> "$NFT_STATE"
-  # cas "table inet torall {" en début de flux
-  echo "$content" | grep -q "table inet torall " && echo "created:inet torall" >> "$NFT_STATE"
+  cat > "$NFT_STATE.ruleset"
+  touch "$NFT_STATE.table.torall"
 fi
 exit 0
 STUB
     chmod +x "$TESTDIR/nft"
     export TORALL_NFT_BIN="$TESTDIR/nft"
 
-    # Faux tor : écrit un pidfile et un log "Bootstrapped 100%".
-    cat > "$TESTDIR/tor" <<'STUB'
+    # Faux tor : écrit un log "Bootstrapped 100%" et laisse un processus vivant.
+    cat >"$TESTDIR/tor" <<'STUB'
 #!/usr/bin/env bash
-# -f <torrc> ; on lit le DataDirectory pour placer le log.
 mkdir -p "$TORALL_DATA_DIR"
-echo $$ > "$TORALL_PIDFILE"
-echo "Bootstrapped 100% (done)" > "$TORALL_DATA_DIR/tor.log"
+echo "Bootstrapped 100% (done)" >> "$TORALL_DATA_DIR/tor.log"
 sleep 30 &   # reste vivant
 echo $! > "$TORALL_PIDFILE"
 STUB
@@ -48,6 +44,7 @@ STUB
     export TORALL_TOR_BIN="$TESTDIR/tor"
 
     HELPER="${BATS_TEST_DIRNAME}/../src/torall-helper"
+    RULESET="$NFT_STATE.ruleset"
 }
 
 teardown() {
@@ -55,8 +52,29 @@ teardown() {
     rm -rf "$TESTDIR"
 }
 
+# Remplace le faux tor par une variante qui ne bootstrappe jamais.
+stub_tor_never_bootstraps() {
+    cat >"$TESTDIR/tor" <<'STUB'
+#!/usr/bin/env bash
+mkdir -p "$TORALL_DATA_DIR"
+sleep 30 & echo $! > "$TORALL_PIDFILE"
+STUB
+    chmod +x "$TESTDIR/tor"
+}
+
+# Numéro de la première ligne du jeu de règles contenant le motif.
+rule_line() {
+    grep -n -- "$1" "$RULESET" | head -1 | cut -d: -f1
+}
+
 @test "argument invalide : sortie non-zéro, aucune action" {
     run "$HELPER" bogus
+    [ "$status" -eq 64 ]
+    [ ! -f "$NFT_STATE.log" ]
+}
+
+@test "argument surnuméraire : refusé, aucune action" {
+    run "$HELPER" start extra
     [ "$status" -eq 64 ]
     [ ! -f "$NFT_STATE.log" ]
 }
@@ -73,12 +91,43 @@ teardown() {
     grep -q "TransPort 127.0.0.1:9040" "$TORALL_TORRC"
     grep -q "DNSPort 127.0.0.1:5353" "$TORALL_TORRC"
     grep -q "AutomapHostsOnResolve 1" "$TORALL_TORRC"
+    grep -q "DataDirectory $TORALL_DATA_DIR/tor" "$TORALL_TORRC"
 }
 
-@test "start pose les règles nftables (v4 et v6)" {
+@test "start rend la main même si Tor reste vivant (stdio détachées)" {
+    # Sans détachement, le Tor en arrière-plan garderait le tube ouvert et
+    # l'appelant (l'extension) attendrait indéfiniment la fin de `start`.
+    # shellcheck disable=SC2016
+    run timeout 10 bash -c '"$0" start 2>&1 | cat' "$HELPER"
+    [ "$status" -eq 0 ]
+}
+
+@test "start redirige TCP et DNS vers Tor" {
     "$HELPER" start
-    grep -q "created:inet torall" "$NFT_STATE"
-    grep -q "created:inet torall6" "$NFT_STATE"
+    grep -q "udp dport 53 redirect to :5353" "$RULESET"
+    grep -q "meta l4proto tcp redirect to :9040" "$RULESET"
+}
+
+@test "DNS redirigé avant l'exclusion du LAN (pas de fuite vers le résolveur local)" {
+    "$HELPER" start
+    [ "$(rule_line 'udp dport 53 redirect')" -lt "$(rule_line 'ip daddr @lan return')" ]
+}
+
+@test "plage .onion (10.192.0.0/10) redirigée avant l'exclusion du LAN" {
+    "$HELPER" start
+    [ "$(rule_line 'ip daddr 10.192.0.0/10 meta l4proto tcp redirect')" -lt "$(rule_line 'ip daddr @lan return')" ]
+}
+
+@test "fail-closed : IPv6 et tout trafic non routable par Tor sont rejetés" {
+    "$HELPER" start
+    grep -q "meta nfproto ipv6 reject" "$RULESET"
+    # La chaîne filtre se termine par un rejet inconditionnel.
+    [ "$(grep -c '^ *reject$' "$RULESET")" -eq 1 ]
+}
+
+@test "le trafic du Tor dédié est exempté (pas de boucle)" {
+    "$HELPER" start
+    [ "$(grep -c "meta skuid $(id -u)" "$RULESET")" -eq 2 ]
 }
 
 @test "status après start renvoie on (code 0)" {
@@ -90,17 +139,44 @@ teardown() {
 
 @test "start est idempotent : pas de double pose de règles" {
     "$HELPER" start
-    before="$(grep -c "created:inet torall$" "$NFT_STATE" || true)"
     "$HELPER" start
-    after="$(grep -c "created:inet torall$" "$NFT_STATE" || true)"
-    [ "$before" = "$after" ]
+    [ "$(grep -c '^-f' "$NFT_STATE.log")" -eq 1 ]
+}
+
+@test "le jeu de règles remplace la table de façon atomique (réparation sans doublon)" {
+    "$HELPER" start
+    grep -q "^delete table inet torall$" "$RULESET"
+}
+
+@test "status renvoie error (code 3) si Tor meurt alors que les règles sont posées" {
+    "$HELPER" start
+    kill "$(cat "$TORALL_PIDFILE")"
+    run "$HELPER" status
+    [ "$status" -eq 3 ]
+    [ "$output" = "error" ]
+}
+
+@test "start répare : relance Tor quand les règles sont posées mais Tor mort" {
+    "$HELPER" start
+    kill "$(cat "$TORALL_PIDFILE")"
+    "$HELPER" start
+    run "$HELPER" status
+    [ "$status" -eq 0 ]
 }
 
 @test "stop retire toutes les règles torall" {
     "$HELPER" start
     "$HELPER" stop
-    ! grep -q "created:inet torall" "$NFT_STATE"
-    ! grep -q "created:inet torall6" "$NFT_STATE"
+    [ ! -f "$NFT_STATE.table.torall" ]
+}
+
+@test "stop arrête le Tor dédié" {
+    "$HELPER" start
+    pid="$(cat "$TORALL_PIDFILE")"
+    "$HELPER" stop
+    run kill -0 "$pid"
+    [ "$status" -ne 0 ]
+    [ ! -f "$TORALL_PIDFILE" ]
 }
 
 @test "status après stop renvoie off (code 2)" {
@@ -110,15 +186,18 @@ teardown() {
     [ "$status" -eq 2 ]
 }
 
-@test "échec bootstrap : règles retirées, code 3 (fail-closed)" {
-    # tor stub qui ne bootstrappe jamais
-    cat > "$TESTDIR/tor" <<'STUB'
-#!/usr/bin/env bash
-mkdir -p "$TORALL_DATA_DIR"
-sleep 30 & echo $! > "$TORALL_PIDFILE"
-STUB
-    chmod +x "$TESTDIR/tor"
+@test "échec bootstrap : règles retirées, Tor arrêté, code 3" {
+    stub_tor_never_bootstraps
     run "$HELPER" start
     [ "$status" -eq 3 ]
-    ! grep -q "created:inet torall" "$NFT_STATE"
+    [ ! -f "$NFT_STATE.table.torall" ]
+    [ ! -f "$TORALL_PIDFILE" ]
+}
+
+@test "un ancien journal Tor ne fait pas croire à un bootstrap réussi" {
+    mkdir -p "$TORALL_DATA_DIR"
+    echo "Bootstrapped 100% (done)" >"$TORALL_DATA_DIR/tor.log"
+    stub_tor_never_bootstraps
+    run "$HELPER" start
+    [ "$status" -eq 3 ]
 }
